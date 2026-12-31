@@ -147,51 +147,83 @@ function petVazio() {
 }
 
 // ---------- Ícone próprio de cada pet ----------
-// Abrir o app com ?pet=ID muda o nome e o ícone da página para os do pet,
-// para a pessoa instalar o pet na tela inicial como um app próprio.
-const PET_DO_ICONE = new URLSearchParams(location.search).get('pet');
+// Cada pet tem um endereço próprio (p/ID/), com nome, ícone e manifesto só dele.
+// Assim o Chrome do Android instala o pet como um app de verdade, sem o selo do Chrome.
+const CAMINHO_PET = (() => {
+  const c = location.pathname; const i = c.lastIndexOf('/p/');
+  if (i < 0) return null;
+  const id = c.slice(i + 3).split('/')[0];
+  return id ? { id, base: c.slice(0, i + 1) } : null;
+})();
+const PET_DO_ICONE = CAMINHO_PET ? CAMINHO_PET.id : new URLSearchParams(location.search).get('pet');
+const BASE_APP = location.origin + (CAMINHO_PET ? CAMINHO_PET.base : location.pathname.replace(/[^/]*$/, ''));
 const emModoApp = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
 const ehIphone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-const linkDoPet = (id) => new URL(`index.html?pet=${encodeURIComponent(id)}`, location.href.split('?')[0].split('#')[0]).href;
+const linkDoPet = (id) => `${BASE_APP}p/${encodeURIComponent(id)}/`;
 function iconeDoPet(p, url, tam) {
   return new Promise((ok) => {
     const c = document.createElement('canvas'); c.width = c.height = tam;
     const g = c.getContext('2d');
-    g.fillStyle = usaDesenho(p) ? '#fff3ec' : (p.cor || '#e8875a'); g.fillRect(0, 0, tam, tam);
-    const fim = () => ok(c.toDataURL('image/png'));
-    if (!url) { g.font = `${tam * 0.6}px serif`; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emoji(p), tam / 2, tam * 0.55); return fim(); }
+    const desenho = usaDesenho(p);
+    g.fillStyle = desenho ? '#fff3ec' : (p.cor || '#e8875a'); g.fillRect(0, 0, tam, tam);
+    const fim = () => c.toBlob((b) => ok(b), 'image/png');
+    if (!url) return fim();
     const img = new Image();
     img.onload = () => {
-      const lado = Math.min(img.width, img.height);
-      g.drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, tam, tam);
+      if (desenho) {
+        // O desenho fica no centro, com folga, para o Android poder recortar em círculo.
+        const m = tam * 0.12; g.drawImage(img, m, m, tam - 2 * m, tam - 2 * m);
+      } else {
+        const lado = Math.min(img.width, img.height);
+        g.drawImage(img, (img.width - lado) / 2, (img.height - lado) / 2, lado, lado, 0, 0, tam, tam);
+      }
       fim();
     };
     img.onerror = fim; img.src = url;
   });
 }
-function trocarLink(rel, href, extra = {}) {
+function trocarLink(rel, href) {
   let l = document.querySelector(`link[rel="${rel}"]`);
   if (!l) { l = document.createElement('link'); l.rel = rel; document.head.appendChild(l); }
-  l.href = href; Object.entries(extra).forEach(([k, v]) => l.setAttribute(k, v));
+  l.href = href;
 }
+const blobParaDataUrl = (b) => new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.readAsDataURL(b); });
 async function aplicarIdentidadeDoPet() {
   if (!PET_DO_ICONE) return;
   const p = await db.pet(PET_DO_ICONE);
   if (!p) return;
+  // Aberto pelo endereço antigo (?pet=ID) com o app já guardado: vai para o endereço próprio do pet.
+  if (!CAMINHO_PET && navigator.serviceWorker?.controller) { location.replace(linkDoPet(p.id) + location.hash); return; }
   const url = await fotoDoPet(p);
-  const [i512, i192, i180] = await Promise.all([iconeDoPet(p, url, 512), iconeDoPet(p, url, 192), iconeDoPet(p, url, 180)]);
+  const [i512, i192] = await Promise.all([iconeDoPet(p, url, 512), iconeDoPet(p, url, 192)]);
   document.title = p.nome;
   document.querySelector('meta[name="apple-mobile-web-app-title"]')?.setAttribute('content', p.nome);
-  trocarLink('apple-touch-icon', i180);
-  trocarLink('icon', i192);
-  const inicio = linkDoPet(p.id);
-  const manifesto = {
-    id: `./index.html?pet=${p.id}`, name: p.nome, short_name: p.nome.slice(0, 12),
-    start_url: inicio, scope: new URL('./', inicio).href, display: 'standalone',
-    background_color: '#fff8f1', theme_color: '#e8875a', lang: 'pt-BR',
-    icons: [{ src: i192, sizes: '192x192', type: 'image/png' }, { src: i512, sizes: '512x512', type: 'image/png' }],
-  };
-  trocarLink('manifest', 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifesto)));
+  const d192 = await blobParaDataUrl(i192);
+  trocarLink('apple-touch-icon', d192);
+  trocarLink('icon', d192);
+  if (CAMINHO_PET && 'caches' in window) {
+    const pasta = linkDoPet(p.id);
+    const manifesto = {
+      id: pasta, name: p.nome, short_name: p.nome.slice(0, 12),
+      start_url: pasta, scope: pasta, display: 'standalone',
+      background_color: '#fff8f1', theme_color: '#e8875a', lang: 'pt-BR',
+      icons: [
+        { src: pasta + 'icone-192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+        { src: pasta + 'icone-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+        { src: pasta + 'icone-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+      ],
+    };
+    const c = await caches.open('pet-icones');
+    await c.put(pasta + 'icone-192.png', new Response(i192, { headers: { 'Content-Type': 'image/png' } }));
+    await c.put(pasta + 'icone-512.png', new Response(i512, { headers: { 'Content-Type': 'image/png' } }));
+    await c.put(pasta + 'manifest.webmanifest', new Response(JSON.stringify(manifesto), { headers: { 'Content-Type': 'application/manifest+json' } }));
+    trocarLink('manifest', pasta + 'manifest.webmanifest?v=' + Date.now());
+  } else {
+    // Sem o app guardado ainda: usa um manifesto provisório (pode sair como atalho com o selo do Chrome).
+    const manifesto = { name: p.nome, short_name: p.nome.slice(0, 12), start_url: location.href.split('#')[0], display: 'standalone',
+      icons: [{ src: d192, sizes: '192x192', type: 'image/png' }] };
+    trocarLink('manifest', 'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifesto)));
+  }
 }
 // Primeira tela de quem abre pelo ícone do pet.
 function telaDoIcone(p) {
@@ -220,16 +252,16 @@ async function abaIcone(p, c) {
     passos = `<p>Agora toque em <b>Compartilhar</b> (o quadrado com a setinha para cima) e escolha <b>Adicionar à Tela de Início</b>. O nome e a foto ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)} já vão estar lá.</p>
       <p class="suave">No iPhone, esse ícone guarda os dados à parte. Na primeira vez que abrir, toque em "Restaurar a cópia do pet" e escolha a cópia que você baixar aqui embaixo.</p>`;
   } else if (aqui) {
-    passos = `<p>Agora toque nos três pontinhos <b>⋮</b> do Chrome e escolha <b>Adicionar à tela inicial</b>. O ícone vai ter o nome e a foto ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)}.</p>
-      <p class="suave">Se o Chrome mostrar só "Instalar app", escolha essa opção; se ele disser que o app já está instalado, procure "Criar atalho" no mesmo menu.</p>`;
+    passos = `<p>Agora toque nos três pontinhos <b>⋮</b> do Chrome e escolha <b>Instalar app</b>. O ícone vai ter só o nome e a foto ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)}, sem o selo do Chrome.</p>
+      <p class="suave">Se o menu mostrar só "Adicionar à tela inicial", espere alguns segundos com a página aberta e olhe de novo. Se você já tinha um ícone antigo ${p.sexo === 'femea' ? 'dela' : 'dele'} com o selo, pode apagar o antigo.</p>`;
   } else if (ehIphone()) {
     passos = `<p>No iPhone, o ícone precisa ser criado pelo <b>Safari</b>.</p>
       <p>1. Toque em <b>Copiar o link</b>.<br>2. Abra o Safari e cole o link.<br>3. Toque em Compartilhar e escolha <b>Adicionar à Tela de Início</b>.</p>
       <p class="suave">Esse ícone guarda os dados à parte. Baixe a cópia deste pet aqui embaixo e, quando abrir o ícone novo, toque em "Restaurar a cópia do pet".</p>
       <button id="copiar" class="btn largo">Copiar o link</button>`;
   } else {
-    passos = `<p>Toque no botão abaixo. A página vai abrir com o nome e a foto ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)}, e aí é só usar o menu ⋮ do Chrome e escolher <b>Adicionar à tela inicial</b>.</p>
-      <a class="btn largo" href="${esc(link)}">Abrir a página ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)}</a>`;
+    passos = `<p>Toque no botão abaixo. A página vai abrir com o nome e a foto ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)}, e aí é só usar o menu ⋮ do Chrome e escolher <b>Instalar app</b>.</p>
+      <a class="btn largo" href="${esc(link)}" target="_self">Abrir a página ${p.sexo === 'femea' ? 'da' : 'do'} ${esc(p.nome)}</a>`;
   }
   c.innerHTML = `<div class="cartao">
       <h3 style="margin-top:0">📲 ${esc(p.nome)} como app no celular</h3>
@@ -846,7 +878,7 @@ async function telaAjustes() {
     </div>
     <div class="cartao"><h3 style="margin-top:0">🔒 Privacidade</h3>
       <p>As fotos, vídeos e sons ficam só no seu celular. O app não tem conta, não envia nada para a internet e não mostra propaganda.</p></div>
-    <p class="suave centro">Pra Sempre Pet · versão de teste 0.4</p>`;
+    <p class="suave centro">Pra Sempre Pet · versão de teste 0.5</p>`;
   const ins = document.getElementById('instalar');
   if (ins) ins.onclick = async () => { pedidoInstalar.prompt(); await pedidoInstalar.userChoice; pedidoInstalar = null; rotear(); };
   const prog = document.getElementById('prog');
@@ -880,7 +912,7 @@ async function importarCopia(f, prog) {
 
 // ---------- Início ----------
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+  window.addEventListener('load', () => navigator.serviceWorker.register(BASE_APP + 'sw.js', { scope: BASE_APP }).catch(() => {}));
 }
 if (navigator.storage?.persist) navigator.storage.persist().catch(() => {});
 aplicarIdentidadeDoPet().catch(() => {});

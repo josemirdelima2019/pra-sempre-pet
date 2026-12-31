@@ -1,0 +1,21 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Pra Sempre Pet</title>
+<script>
+  // Se alguém abrir o endereço próprio de um pet antes de o app estar guardado no celular,
+  // volta para o app principal, que abre o pet e prepara o endereço dele.
+  (function () {
+    var caminho = location.pathname;
+    var i = caminho.lastIndexOf('/p/');
+    if (i >= 0) {
+      var base = caminho.slice(0, i + 1);
+      var id = caminho.slice(i + 3).split('/')[0];
+      location.replace(base + 'index.html?pet=' + encodeURIComponent(id) + location.hash);
+    }
+  })();
+</script>
+</head>
+<body><p>Página não encontrada. <a href="./">Ir para o Pra Sempre Pet</a></p></body>
+</html>
