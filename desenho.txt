@@ -1,0 +1,189 @@
+/* Desenho do pet (sem foto e sem IA) e o bichinho vivo de corpo inteiro.
+   desenhoSvg(p): só a cabeça, para avatar e ícone.
+   personagemSvg(p, fotoUrl): corpo inteiro com partes que se mexem (rabo, pernas, olhos, boca). */
+'use strict';
+
+const APARENCIA_PADRAO = {
+  porte: 'medio', pelo: 'curto', orelhas: 'auto', manchas: 'focinho',
+  cor2: '#f5e6d3', olhos: '#3b2a1a', olhos2: '', olhosDiferentes: false,
+};
+
+function _rgb(hex) {
+  const n = parseInt(String(hex || '#c9906b').replace('#', '').slice(0, 6), 16) || 0xc9906b;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+function clarear(hex, f) { const [r, g, b] = _rgb(hex); const m = (c) => Math.round(c + (255 - c) * f); return `rgb(${m(r)},${m(g)},${m(b)})`; }
+function escurecer(hex, f) { const [r, g, b] = _rgb(hex); const m = (c) => Math.round(c * (1 - f)); return `rgb(${m(r)},${m(g)},${m(b)})`; }
+function ehClaro(hex) { const [r, g, b] = _rgb(hex); return (r * 299 + g * 587 + b * 114) / 1000 > 200; }
+
+function _config(p) {
+  const a = Object.assign({}, APARENCIA_PADRAO, p.aparencia || {});
+  const gato = p.especie === 'gato';
+  const cor = p.cor || '#c9906b';
+  // Pelo branco ou muito claro precisa de contorno cinza para aparecer.
+  const contorno = ehClaro(cor) ? '#b9aea6' : escurecer(cor, 0.35);
+  return {
+    a, gato, cor, contorno,
+    cor2: a.cor2 || clarear(cor, 0.6),
+    orelhas: a.orelhas === 'auto' ? (gato ? 'pontudas' : 'caidas') : a.orelhas,
+    olhoE: a.olhos || (gato ? '#7bbf4a' : '#3b2a1a'),
+    olhoD: a.olhosDiferentes && a.olhos2 ? a.olhos2 : (a.olhos || (gato ? '#7bbf4a' : '#3b2a1a')),
+    P: ({ pequeno: { rx: 58, ry: 56, olho: 13, foc: 0.9, corpo: 0.9 }, medio: { rx: 62, ry: 55, olho: 11.5, foc: 1, corpo: 1 }, grande: { rx: 66, ry: 56, olho: 10.5, foc: 1.15, corpo: 1.12 } })[a.porte]
+      || { rx: 62, ry: 55, olho: 11.5, foc: 1, corpo: 1 },
+  };
+}
+
+// Partes da cabeça, desenhadas em volta de (cx, cy).
+function _cabeca(p, cx, cy, opcoes = {}) {
+  const k = _config(p), { a, gato, cor, cor2, contorno, P } = k;
+  const atras = [], frente = [], olhos = [], extras = [];
+  // Orelhas
+  if (k.orelhas === 'caidas') {
+    const corOrelha = a.manchas === 'orelhas' ? cor2 : escurecer(cor, ehClaro(cor) ? 0.06 : 0.15);
+    atras.push(`<g class="orelha orelha-e"><ellipse cx="${cx - P.rx + 6}" cy="${cy - 5}" rx="20" ry="42" fill="${corOrelha}" stroke="${contorno}" stroke-width="3" transform="rotate(18 ${cx - P.rx + 6} ${cy - 5})"/></g>`);
+    atras.push(`<g class="orelha orelha-d"><ellipse cx="${cx + P.rx - 6}" cy="${cy - 5}" rx="20" ry="42" fill="${corOrelha}" stroke="${contorno}" stroke-width="3" transform="rotate(-18 ${cx + P.rx - 6} ${cy - 5})"/></g>`);
+  } else {
+    const alta = k.orelhas === 'pontudas' ? 62 : 52;
+    const lado = (s) => {
+      const bx = cx + s * 38, topoX = cx + s * 50, topoY = cy - P.ry - alta + 30;
+      return `<g class="orelha orelha-${s < 0 ? 'e' : 'd'}"><path d="M ${bx - s * 24} ${cy - 30} Q ${topoX - s * 4} ${topoY - 6} ${topoX} ${topoY} Q ${topoX + s * 10} ${topoY + 20} ${bx + s * 22} ${cy - 22} Z" fill="${a.manchas === 'orelhas' ? cor2 : cor}" stroke="${contorno}" stroke-width="3" stroke-linejoin="round"/>
+        <path d="M ${bx - s * 12} ${cy - 34} Q ${topoX - s * 2} ${topoY + 14} ${topoX + s * 1} ${topoY + 16} Q ${topoX + s * 6} ${topoY + 26} ${bx + s * 12} ${cy - 30} Z" fill="#f4b6b6" opacity=".85"/></g>`;
+    };
+    atras.push(lado(-1), lado(1));
+  }
+  if (opcoes.foto) {
+    // Rosto com a foto do pet, recortada em círculo.
+    const r = P.rx - 2;
+    frente.push(`<clipPath id="${opcoes.idClip}"><circle cx="${cx}" cy="${cy}" r="${r}"/></clipPath>
+      <image href="${opcoes.foto}" x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" preserveAspectRatio="xMidYMid slice" clip-path="url(#${opcoes.idClip})"/>
+      <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="#fff" stroke-width="5"/>`);
+    extras.push(`<g class="rubor"><ellipse cx="${cx - 40}" cy="${cy + 24}" rx="11" ry="7" fill="#f47a8a" opacity=".55"/><ellipse cx="${cx + 40}" cy="${cy + 24}" rx="11" ry="7" fill="#f47a8a" opacity=".55"/></g>`);
+    return { atras, frente, olhos, extras };
+  }
+  if (a.pelo === 'longo' || a.pelo === 'encaracolado') {
+    const n = a.pelo === 'longo' ? 22 : 30, r = a.pelo === 'longo' ? 13 : 10;
+    for (let i = 0; i < n; i++) {
+      const ang = (i / n) * Math.PI * 2;
+      atras.push(`<circle cx="${(cx + Math.cos(ang) * (P.rx - 2)).toFixed(1)}" cy="${(cy + Math.sin(ang) * (P.ry - 2)).toFixed(1)}" r="${r}" fill="${cor}" stroke="${contorno}" stroke-width="2.5"/>`);
+    }
+  }
+  frente.push(`<ellipse cx="${cx}" cy="${cy}" rx="${P.rx}" ry="${P.ry}" fill="${cor}" stroke="${a.pelo === 'curto' ? contorno : 'none'}" stroke-width="3"/>`);
+  if (a.manchas === 'olho') frente.push(`<ellipse cx="${cx - 24}" cy="${cy - 8}" rx="24" ry="22" fill="${cor2}"/>`);
+  if (a.manchas === 'malhado') frente.push(`<ellipse cx="${cx + 30}" cy="${cy - 30}" rx="20" ry="15" fill="${cor2}" transform="rotate(-20 ${cx + 30} ${cy - 30})"/><ellipse cx="${cx - 34}" cy="${cy + 18}" rx="15" ry="11" fill="${cor2}"/><ellipse cx="${cx - 8}" cy="${cy - 46}" rx="11" ry="7" fill="${cor2}"/>`);
+  if (a.manchas === 'mascara') frente.push(`<path d="M ${cx - 50} ${cy - 18} Q ${cx} ${cy - 40} ${cx + 50} ${cy - 18} Q ${cx + 40} ${cy + 8} ${cx} ${cy + 2} Q ${cx - 40} ${cy + 8} ${cx - 50} ${cy - 18} Z" fill="${cor2}"/>`);
+  if (a.manchas === 'listras') for (let i = -1; i <= 1; i++) frente.push(`<path d="M ${cx + i * 14 - 5} ${cy - P.ry + 4} Q ${cx + i * 14} ${cy - P.ry + 20} ${cx + i * 14 + 5} ${cy - P.ry + 34}" stroke="${cor2}" stroke-width="7" fill="none" stroke-linecap="round"/>`);
+  if (a.manchas === 'testa') frente.push(`<path d="M ${cx - 10} ${cy - P.ry + 6} Q ${cx} ${cy - 20} ${cx + 10} ${cy - P.ry + 6} Q ${cx + 18} ${cy + 10} ${cx} ${cy + 14} Q ${cx - 18} ${cy + 10} ${cx - 10} ${cy - P.ry + 6} Z" fill="${cor2}"/>`);
+  const fw = (gato ? 24 : 30) * P.foc, fh = (gato ? 18 : 23) * P.foc, fy = cy + 22;
+  const focinhoDaMancha = ['focinho', 'testa', 'mascara'].includes(a.manchas);
+  frente.push(`<ellipse cx="${cx}" cy="${fy}" rx="${fw}" ry="${fh}" fill="${focinhoDaMancha ? cor2 : (ehClaro(cor) ? '#fff' : clarear(cor, 0.3))}"/>`);
+
+  // Olhos abertos (com pupilas que seguem o dedo), fechados e felizes
+  const ox = gato ? 25 : 24, oy = cy - 8;
+  for (const s of [-1, 1]) {
+    const corOlho = s < 0 ? k.olhoE : k.olhoD;
+    const x = cx + s * ox;
+    olhos.push(`<g class="olho"><circle cx="${x}" cy="${oy}" r="${P.olho + 1.5}" fill="#fff" opacity="${gato ? 0 : 0}"/>
+      ${gato ? `<ellipse cx="${x}" cy="${oy}" rx="${P.olho}" ry="${P.olho + 2}" fill="${corOlho}" stroke="#2b1d14" stroke-width="2"/>` : `<circle cx="${x}" cy="${oy}" r="${P.olho}" fill="${corOlho}"/>`}
+      <g class="pupila">${gato ? `<ellipse cx="${x}" cy="${oy}" rx="3.2" ry="${P.olho - 1}" fill="#1b130d"/>` : `<circle cx="${x}" cy="${oy}" r="${P.olho * 0.55}" fill="#1b130d"/>`}
+      <circle cx="${x + 3.5}" cy="${oy - 4}" r="${P.olho * 0.32}" fill="#fff"/></g></g>`);
+  }
+  olhos.push(`<g class="olhos-fechados">${[-1, 1].map((s) => `<path d="M ${cx + s * ox - 10} ${oy} Q ${cx + s * ox} ${oy + 7} ${cx + s * ox + 10} ${oy}" stroke="#2b1d14" stroke-width="3.5" fill="none" stroke-linecap="round"/>`).join('')}</g>`);
+  olhos.push(`<g class="olhos-felizes">${[-1, 1].map((s) => `<path d="M ${cx + s * ox - 10} ${oy + 3} Q ${cx + s * ox} ${oy - 9} ${cx + s * ox + 10} ${oy + 3}" stroke="#2b1d14" stroke-width="3.5" fill="none" stroke-linecap="round"/>`).join('')}</g>`);
+
+  extras.push(`<g class="rubor"><ellipse cx="${cx - 42}" cy="${cy + 18}" rx="9" ry="6" fill="#f49a9a" opacity=".5"/><ellipse cx="${cx + 42}" cy="${cy + 18}" rx="9" ry="6" fill="#f49a9a" opacity=".5"/></g>`);
+  const ny = fy - fh * 0.45;
+  extras.push(gato
+    ? `<path d="M ${cx - 6} ${ny} L ${cx + 6} ${ny} L ${cx} ${ny + 6} Z" fill="#e58a9a" stroke="#b5606f" stroke-width="1.5" stroke-linejoin="round"/>`
+    : `<ellipse cx="${cx}" cy="${ny + 2}" rx="11" ry="8" fill="#2b1d14"/><ellipse cx="${cx - 3}" cy="${ny - 1}" rx="3.5" ry="2" fill="#fff" opacity=".6"/>`);
+  const by = ny + (gato ? 7 : 10);
+  extras.push(`<g class="boca-fechada"><path d="M ${cx} ${by} L ${cx} ${by + 6} M ${cx - 12} ${by + 4} Q ${cx - 6} ${by + 12} ${cx} ${by + 6} Q ${cx + 6} ${by + 12} ${cx + 12} ${by + 4}" stroke="#2b1d14" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+    ${gato ? '' : `<path class="lingua" d="M ${cx - 6} ${by + 9} Q ${cx} ${by + 22} ${cx + 6} ${by + 9} Z" fill="#ef7f8f"/>`}</g>`);
+  extras.push(`<g class="boca-aberta"><ellipse cx="${cx}" cy="${by + 9}" rx="9" ry="8" fill="#5a2430"/><ellipse cx="${cx}" cy="${by + 13}" rx="6" ry="3.5" fill="#ef7f8f"/></g>`);
+  if (gato) for (const s of [-1, 1]) for (const d of [-4, 4]) extras.push(`<path d="M ${cx + s * 18} ${by + d / 2} L ${cx + s * 46} ${by + d * 1.6 - 2}" stroke="#8a7a6e" stroke-width="1.6" opacity=".7"/>`);
+  return { atras, frente, olhos, extras };
+}
+
+function desenhoSvg(p) {
+  const c = _cabeca(p, 100, 110);
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><style>.olhos-fechados,.olhos-felizes,.boca-aberta{display:none}</style>${c.atras.join('')}${c.frente.join('')}${c.olhos.join('')}${c.extras.join('')}</svg>`;
+}
+function desenhoUrl(p) {
+  return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(desenhoSvg(p));
+}
+
+// Bichinho de corpo inteiro, de frente, em pé nas quatro patas.
+function personagemSvg(p, fotoUrl) {
+  const k = _config(p), { a, gato, cor, cor2, contorno, P } = k;
+  const s = P.corpo;
+  const cab = _cabeca(p, 120, 96, fotoUrl ? { foto: fotoUrl, idClip: 'rosto-' + p.id } : {});
+  const corPata = ehClaro(cor) ? '#fff' : clarear(cor, 0.35);
+  const sombraPerna = escurecer(cor, ehClaro(cor) ? 0.05 : 0.12);
+  const barriga = ['focinho', 'testa', 'mascara', 'malhado'].includes(a.manchas) ? cor2 : (ehClaro(cor) ? '#fff' : clarear(cor, 0.35));
+  const perna = (x, classe, c) => `<g class="perna ${classe}"><rect x="${x - 9}" y="${188}" width="18" height="38" rx="9" fill="${c}" stroke="${contorno}" stroke-width="2.5"/><ellipse cx="${x}" cy="${225}" rx="11" ry="6" fill="${corPata}" stroke="${contorno}" stroke-width="2"/></g>`;
+  const rabo = gato
+    ? `<path d="M 160 182 C 205 175 200 120 222 108" stroke="${contorno}" stroke-width="17" fill="none" stroke-linecap="round"/><path d="M 160 182 C 205 175 200 120 222 108" stroke="${cor}" stroke-width="12" fill="none" stroke-linecap="round"/>`
+    : `<path d="M 162 176 Q 196 168 204 136" stroke="${contorno}" stroke-width="19" fill="none" stroke-linecap="round"/><path d="M 162 176 Q 196 168 204 136" stroke="${a.pelo === 'curto' ? cor : cor}" stroke-width="14" fill="none" stroke-linecap="round"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -40 240 280" class="pet-svg">
+  <ellipse class="sombra" cx="120" cy="232" rx="${70 * s}" ry="10" fill="#000" opacity=".13"/>
+  <g class="corpo-todo">
+    <g class="rabo">${rabo}</g>
+    ${perna(92, 'tras a', sombraPerna)}${perna(148, 'tras b', sombraPerna)}
+    <g class="tronco"><ellipse cx="120" cy="178" rx="${58 * s}" ry="${40 * s}" fill="${cor}" stroke="${contorno}" stroke-width="3"/>
+      <ellipse cx="120" cy="${190}" rx="${30 * s}" ry="${22 * s}" fill="${barriga}"/></g>
+    ${perna(106, 'frente b', cor)}${perna(134, 'frente a', cor)}
+    <g class="cabeca">${cab.atras.join('')}${cab.frente.join('')}<g class="olhos">${cab.olhos.join('')}</g>${cab.extras.join('')}</g>
+  </g>
+</svg>`;
+}
+
+// Bichinho de lado (virado para a direita), para andar e correr com as patas de verdade.
+function personagemLadoSvg(p, fotoUrl) {
+  const k = _config(p), { a, gato, cor, cor2, contorno, P } = k;
+  const s = P.corpo;
+  const corPata = ehClaro(cor) ? '#fff' : clarear(cor, 0.35);
+  const longe = escurecer(cor, ehClaro(cor) ? 0.08 : 0.2);
+  const barriga = ['focinho', 'testa', 'mascara', 'malhado'].includes(a.manchas) ? cor2 : (ehClaro(cor) ? '#fff' : clarear(cor, 0.35));
+  const perna = (x, classe, c) => `<g class="perna-l ${classe}"><rect x="${x - 9}" y="112" width="18" height="${44 * s}" rx="9" fill="${c}" stroke="${contorno}" stroke-width="2.5"/><ellipse cx="${x + 3}" cy="${112 + 44 * s}" rx="12" ry="6" fill="${corPata}" stroke="${contorno}" stroke-width="2"/></g>`;
+  const hx = 196, hy = 78, hr = 40;
+  let cabeca = '';
+  // Orelha de trás
+  cabeca += k.orelhas === 'caidas'
+    ? `<ellipse class="orelha-l" cx="${hx - 14}" cy="${hy - 4}" rx="15" ry="32" fill="${a.manchas === 'orelhas' ? cor2 : escurecer(cor, 0.12)}" stroke="${contorno}" stroke-width="3" transform="rotate(22 ${hx - 14} ${hy - 4})"/>`
+    : `<g class="orelha-l"><path d="M ${hx - 30} ${hy - 22} L ${hx - 22} ${hy - 70} L ${hx + 4} ${hy - 32} Z" fill="${a.manchas === 'orelhas' ? cor2 : cor}" stroke="${contorno}" stroke-width="3" stroke-linejoin="round"/><path d="M ${hx - 24} ${hy - 30} L ${hx - 20} ${hy - 58} L ${hx - 4} ${hy - 34} Z" fill="#f4b6b6" opacity=".85"/></g>`;
+  if (fotoUrl) {
+    cabeca += `<clipPath id="rosto-lado-${p.id}"><circle cx="${hx}" cy="${hy}" r="${hr}"/></clipPath>
+      <image href="${fotoUrl}" x="${hx - hr}" y="${hy - hr}" width="${2 * hr}" height="${2 * hr}" preserveAspectRatio="xMidYMid slice" clip-path="url(#rosto-lado-${p.id})"/>
+      <circle cx="${hx}" cy="${hy}" r="${hr}" fill="none" stroke="#fff" stroke-width="5"/>`;
+  } else {
+    cabeca += `<circle cx="${hx}" cy="${hy}" r="${hr}" fill="${cor}" stroke="${contorno}" stroke-width="3"/>`;
+    if (a.manchas === 'olho' || a.manchas === 'mascara') cabeca += `<ellipse cx="${hx + 14}" cy="${hy - 8}" rx="18" ry="15" fill="${cor2}"/>`;
+    if (a.manchas === 'listras') cabeca += `<path d="M ${hx - 6} ${hy - 38} Q ${hx} ${hy - 26} ${hx + 2} ${hy - 14} M ${hx + 10} ${hy - 36} Q ${hx + 14} ${hy - 26} ${hx + 14} ${hy - 16}" stroke="${cor2}" stroke-width="6" fill="none" stroke-linecap="round"/>`;
+    const fx = hx + 32, fy = hy + 12;
+    cabeca += `<ellipse cx="${fx}" cy="${fy}" rx="${gato ? 15 : 22}" ry="${gato ? 12 : 15}" fill="${['focinho', 'testa', 'mascara'].includes(a.manchas) ? cor2 : (ehClaro(cor) ? '#fff' : clarear(cor, 0.3))}" stroke="${contorno}" stroke-width="2"/>`;
+    cabeca += gato ? `<path d="M ${fx + 10} ${fy - 6} l 6 2 l -4 5 Z" fill="#e58a9a"/>` : `<ellipse cx="${fx + 18}" cy="${fy - 5}" rx="8" ry="6" fill="#2b1d14"/>`;
+    cabeca += `<path class="boca-l" d="M ${fx + 2} ${fy + 6} Q ${fx + 9} ${fy + 11} ${fx + 15} ${fy + 5}" stroke="#2b1d14" stroke-width="2.5" fill="none" stroke-linecap="round"/>`;
+    if (!gato) cabeca += `<path class="lingua-l" d="M ${fx + 4} ${fy + 9} q 4 14 10 2 Z" fill="#ef7f8f"/>`;
+    cabeca += `<g class="olho-l"><ellipse cx="${hx + 14}" cy="${hy - 8}" rx="${gato ? 8 : 8}" ry="${gato ? 10 : 9}" fill="${k.olhoD}" stroke="#2b1d14" stroke-width="1.5"/>
+      ${gato ? `<ellipse cx="${hx + 16}" cy="${hy - 8}" rx="2.6" ry="8" fill="#1b130d"/>` : `<circle cx="${hx + 16}" cy="${hy - 7}" r="5" fill="#1b130d"/>`}
+      <circle cx="${hx + 18}" cy="${hy - 11}" r="2.6" fill="#fff"/></g>
+      <path class="olho-l-feliz" d="M ${hx + 6} ${hy - 6} Q ${hx + 14} ${hy - 17} ${hx + 22} ${hy - 6}" stroke="#2b1d14" stroke-width="3.5" fill="none" stroke-linecap="round"/>`;
+    cabeca += `<ellipse cx="${hx + 8}" cy="${hy + 14}" rx="8" ry="5" fill="#f49a9a" opacity=".5"/>`;
+    if (gato) cabeca += `<path d="M ${fx + 6} ${fy + 2} l 26 -6 M ${fx + 6} ${fy + 5} l 26 3" stroke="#8a7a6e" stroke-width="1.5" opacity=".7"/>`;
+  }
+  // Orelha da frente (cachorro de orelha caída)
+  if (k.orelhas === 'caidas') cabeca += `<ellipse class="orelha-l" cx="${hx - 20}" cy="${hy + 4}" rx="14" ry="30" fill="${a.manchas === 'orelhas' ? cor2 : escurecer(cor, 0.06)}" stroke="${contorno}" stroke-width="3" transform="rotate(18 ${hx - 20} ${hy + 4})"/>`;
+  const rabo = gato
+    ? `<path d="M 64 104 C 30 100 24 60 36 40" stroke="${contorno}" stroke-width="16" fill="none" stroke-linecap="round"/><path d="M 64 104 C 30 100 24 60 36 40" stroke="${cor}" stroke-width="11" fill="none" stroke-linecap="round"/>`
+    : `<path d="M 64 100 Q 32 92 26 62" stroke="${contorno}" stroke-width="18" fill="none" stroke-linecap="round"/><path d="M 64 100 Q 32 92 26 62" stroke="${cor}" stroke-width="13" fill="none" stroke-linecap="round"/>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -10 260 200" class="pet-svg-lado">
+  <ellipse class="sombra" cx="130" cy="${116 + 44 * s}" rx="${88 * s}" ry="9" fill="#000" opacity=".13"/>
+  <g class="corpo-lado">
+    <g class="rabo-l">${rabo}</g>
+    ${perna(86, 'longe tras', longe)}${perna(170, 'longe frente', longe)}
+    <g class="tronco-l"><ellipse cx="128" cy="104" rx="${70 * s}" ry="${36 * s}" fill="${cor}" stroke="${contorno}" stroke-width="3"/>
+      <ellipse cx="132" cy="${116}" rx="${42 * s}" ry="${16 * s}" fill="${barriga}"/></g>
+    ${perna(100, 'perto tras', cor)}${perna(160, 'perto frente', cor)}
+    <g class="cabeca-l">${cabeca}</g>
+  </g>
+</svg>`;
+}
